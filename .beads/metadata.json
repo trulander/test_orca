@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "test_orca",
+  "project_id": "9e76f1a8-996c-49f8-9fea-a2c77aad6453"
+}
