@@ -2,7 +2,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { hostname } from 'node:os'
 import { AdapterError, BeadsAdapter, BdBoundary } from './beads'
 import type { FailureCode, Issue, OrcaProjectRef, Reply } from './model'
-import { WorkspaceIdentityService } from './workspace'
+import { ownStorageBoundary, WorkspaceIdentityService } from './workspace'
 
 type WorkerInputs = {
   'factory.dashboard': { version: 1 }
@@ -18,7 +18,7 @@ type WorkerInputs = {
 type WorkerPanelApi = { handle<K extends keyof WorkerInputs>(name: K, handler: (input: WorkerInputs[K]) => unknown): unknown }
 type NativeApi = {
   host: { has(name: string): boolean; call(name: string, params?: unknown): Promise<unknown> }
-  storage: { get(key: string): Promise<{ value: unknown }>; set(key: string, value: unknown): Promise<unknown> }
+  storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> }
 }
 
 const adapter = new BeadsAdapter(new BdBoundary())
@@ -38,7 +38,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const native = orca as unknown as NativeApi
   const identity = new WorkspaceIdentityService(
     native.host,
-    { get: async (key) => (await native.storage.get(key)).value, set: (key, value) => native.storage.set(key, value) },
+    ownStorageBoundary(native.storage),
     adapter,
     hostname(),
   )

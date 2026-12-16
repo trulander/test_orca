@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { AdapterError } from './beads'
 import type { FactoryProject, ProjectIdentity } from './model'
-import { REGISTRY_KEY, WorkspaceIdentityService, type FocusContext, type OwnStorage, type WorkspaceHost, type WorkspaceRow } from './workspace'
+import { ownStorageBoundary, REGISTRY_KEY, WorkspaceIdentityService, type FocusContext, type OwnStorage, type WorkspaceHost, type WorkspaceRow } from './workspace'
 
 const beadsIdentity: ProjectIdentity = { path: '/repo', projectId: 'beads-1', hostId: 'worker-host', fingerprint: 'worker-host:beads-1:/repo' }
 const localRow: WorkspaceRow = { id: 'workspace-1', kind: 'worktree', name: 'repo', projectId: 'orca-project-1', path: '/repo', hostId: 'local' }
@@ -37,6 +37,19 @@ test('registers a focused local Orca project in bounded metadata and follows its
   assert.equal(storage.writes, 1)
   assert.deepEqual(await identity.dashboard(), { state: 'ready', focused: { projectId: 'orca-project-1', hostId: 'local', name: 'repo' }, projects: [result], message: 'repo · Beads project beads-1' })
   assert.equal(JSON.stringify(storage.value).includes('issue'), false)
+})
+
+test('uses Orca storage values directly and does not expect a value envelope', async () => {
+  const raw: OwnStorage = {
+    get: async (key) => { assert.equal(key, REGISTRY_KEY); return { version: 1, projects: [registration] } },
+    set: async () => undefined,
+  }
+  const host = new FakeHost()
+  const beads = { resolve: async () => beadsIdentity }
+  const identity = new WorkspaceIdentityService(host, ownStorageBoundary(raw), beads, 'worker-host')
+  const dashboard = await identity.dashboard()
+  assert.equal(dashboard.state, 'ready')
+  assert.equal(dashboard.projects.length, 1)
 })
 
 test('reports no focus and follows focus changes without matching display names', async () => {

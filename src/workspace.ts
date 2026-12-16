@@ -9,6 +9,10 @@ export type FocusContext = { workspaceId?: string; branch: string; displayName: 
 export type WorkspaceRow = { id: string; kind: 'worktree' | 'folder'; name: string; projectId?: string | null; path: string; hostId: string | null }
 export type WorkspaceHost = { has(name: string): boolean; call(name: string, params?: unknown): Promise<unknown> }
 export type OwnStorage = { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> }
+/** Orca's storage.get returns the stored JSON value directly (or null), not a `{ value }` envelope. */
+export function ownStorageBoundary(storage: OwnStorage): OwnStorage {
+  return { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value) }
+}
 export type BeadsResolver = { resolve(path: unknown): Promise<ProjectIdentity> }
 
 function record(value: unknown): Record<string, unknown> {
