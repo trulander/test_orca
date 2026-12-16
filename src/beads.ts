@@ -15,11 +15,24 @@ export interface CommandBoundary {
   run(args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }>
 }
 
+function safeCliFailure(stderr: string, code: number): string {
+  const output = stderr.toLowerCase()
+  if (/permission denied|access denied|operation not permitted/.test(output)) return 'Beads CLI could not access a required file or directory; check permissions for the project and its .beads directory.'
+  if (/not a git repository|no git repository|repository root/.test(output)) return 'Beads CLI could not identify the selected Git repository; choose its repository root.'
+  if (/database.*(not found|unavailable|open|connect)|dolt.*(not found|unavailable|open|connect)/.test(output)) return 'Beads CLI could not open its project database; check the project database configuration and availability.'
+  if (/redirect|redirected/.test(output)) return 'Beads CLI could not resolve the project redirect; check the selected project and redirect configuration.'
+  if (/config(uration)?.*(invalid|error|not found)|invalid.*config/.test(output)) return 'Beads CLI rejected its project configuration; check the project configuration.'
+  if (/unknown flag|flag provided but not defined|unknown command/.test(output)) return 'Beads CLI rejected the requested context command; verify the installed CLI version.'
+  return `Beads CLI exited with code ${code}; its diagnostic did not match a recognized safe cause. Check the CLI and project configuration, then reconnect.`
+}
+
 export class BdBoundary implements CommandBoundary {
+  constructor(private readonly execFile = nodeExecFile) {}
+
   async run(args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
     try {
       return await new Promise((resolve, reject) => {
-        nodeExecFile('bd', args, { cwd, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+        this.execFile('bd', args, { cwd, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
           if (error) {
             const failure = error as Error & { code?: string | number; stdout?: string; stderr?: string }
             failure.stdout = stdout
@@ -30,15 +43,20 @@ export class BdBoundary implements CommandBoundary {
       })
     } catch (error) {
       const e = error as { code?: string | number; stdout?: string; stderr?: string; message?: string }
-      const message = `${e.stderr ?? ''} ${e.message ?? ''}`.trim()
+      // execFile errors carry the reliable process-start/exit facts in `code`.
+      // CLI output is untrusted (and may contain issue text or credentials), so
+      // only use it for classification and never include it in a user reply.
+      const diagnostic = `${e.stderr ?? ''} ${e.message ?? ''}`
       const mutating = ['update', 'comment', 'link', 'label'].includes(args[2] ?? '')
-      const code: FailureCode = e.code === 'ENOENT' ? 'unavailable'
-        : e.code === 'ETIMEDOUT' && mutating ? 'outcome_unknown'
-        : e.code === 'EACCES' || /permission|forbidden|access denied/i.test(message) ? 'permission'
-        : /not found|does not exist/i.test(message) ? 'not_found'
-        : /revision|if-status|conflict|changed/i.test(message) || e.code === 13 ? 'conflict'
+      if (e.code === 'ENOENT') throw new AdapterError('unavailable', 'Beads CLI `bd` is not available to the Orca worker. Install it for this host and ensure its executable directory is on the Orca process PATH, then reconnect.')
+      if (e.code === 'EACCES') throw new AdapterError('permission', 'The Orca worker cannot execute Beads CLI `bd`. Check executable permissions and access to the executable directory.')
+      const code: FailureCode = e.code === 'ETIMEDOUT' && mutating ? 'outcome_unknown'
+        : /permission|forbidden|access denied/i.test(diagnostic) ? 'permission'
+        : /revision|if-status|conflict|changed/i.test(diagnostic) || e.code === 13 ? 'conflict'
         : 'unavailable'
-      throw new AdapterError(code, message || 'Beads command failed')
+      if (typeof e.code === 'number') throw new AdapterError(code, safeCliFailure(e.stderr ?? '', e.code))
+      if (e.code === 'ETIMEDOUT') throw new AdapterError(mutating ? 'outcome_unknown' : 'unavailable', mutating ? 'Beads command timed out; its write outcome is unknown. Refresh before retrying.' : 'Beads CLI timed out while reading project context; check the CLI and project availability.')
+      throw new AdapterError(code, 'Beads command could not be completed. Check the CLI and project availability, then reconnect.')
     }
   }
 }
@@ -143,7 +161,10 @@ export class BeadsAdapter {
       const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
       throw new AdapterError(code === 'EACCES' ? 'permission' : code === 'ENOENT' ? 'not_found' : 'unavailable', 'The selected Beads project directory is unavailable')
     }
-    const context = object(parseJson((await this.commands.run(['-C', canonical, 'context', '--json'])).stdout))
+    // Pin both process cwd and Beads' explicit -C to the selected project. A
+    // trusted worker may start in a host-owned runtime directory with different
+    // traversal/redirect semantics than an interactive shell.
+    const context = object(parseJson((await this.commands.run(['-C', canonical, 'context', '--json'], canonical)).stdout))
     if (context.repo_root !== canonical) {
       throw new AdapterError('ambiguous', 'Beads resolved a different repository root than the selected directory')
     }
@@ -172,14 +193,14 @@ export class BeadsAdapter {
 
   private async show(project: ProjectIdentity, id: string): Promise<Issue> {
     if (!ID.test(id)) throw new AdapterError('invalid', 'Issue ID is not a canonical Beads ID')
-    const issue = issueEnvelope(parseJson((await this.commands.run(['-C', project.path, 'show', id, '--json'])).stdout))
+    const issue = issueEnvelope(parseJson((await this.commands.run(['-C', project.path, 'show', id, '--json'], project.path)).stdout))
     if (issue.id !== id) throw new AdapterError('ambiguous', 'Beads returned a different issue identity than requested')
     return issue
   }
 
   async list(projectValue: unknown): Promise<Issue[]> {
     const project = await this.check(projectValue)
-    const values = records(parseJson((await this.commands.run(['-C', project.path, 'list', '--all', '--flat', '--json', '--limit', '500'])).stdout))
+    const values = records(parseJson((await this.commands.run(['-C', project.path, 'list', '--all', '--flat', '--json', '--limit', '500'], project.path)).stdout))
     if (values.length >= 500) throw new AdapterError('ambiguous', 'Beads returned the 500 issue limit; narrow the project or paginate before treating this as a complete board')
     const rows = values.map((value) => validateIssueRecord(value))
     // bd list omits revision and empty relation fields; show is the authoritative detail record.
@@ -192,7 +213,7 @@ export class BeadsAdapter {
   async comments(projectValue: unknown, id: string): Promise<Array<{ id: string; author: string; text: string; createdAt: string }>> {
     const project = await this.check(projectValue)
     await this.show(project, id)
-    const values = records(parseJson((await this.commands.run(['-C', project.path, 'comments', id, '--json'])).stdout))
+    const values = records(parseJson((await this.commands.run(['-C', project.path, 'comments', id, '--json'], project.path)).stdout))
     return values.map((value) => {
       const item = object(value)
       if (typeof item.id !== 'string' || typeof item.text !== 'string' || typeof item.created_at !== 'string') throw new AdapterError('unavailable', 'Beads returned an invalid comment record')
@@ -206,7 +227,7 @@ export class BeadsAdapter {
     const before = await this.show(project, id)
     if (before.status !== expected) throw new AdapterError('conflict', `Issue status changed from the expected ${expected} to ${before.status}`)
     try {
-      await this.commands.run(['-C', project.path, 'update', id, '--status', next, '--if-status', expected, '--json'])
+      await this.commands.run(['-C', project.path, 'update', id, '--status', next, '--if-status', expected, '--json'], project.path)
     } catch (error) {
       if (error instanceof AdapterError) throw error
       throw new AdapterError('unavailable', 'Status update outcome is unknown; refresh before any retry')
@@ -218,7 +239,7 @@ export class BeadsAdapter {
     const project = await this.check(projectValue)
     await this.show(project, id)
     if (typeof text !== 'string' || !text.trim() || text.length > 16_000) throw new AdapterError('invalid', 'Comment must contain 1–16000 characters')
-    await this.commands.run(['-C', project.path, 'comment', id, text])
+    await this.commands.run(['-C', project.path, 'comment', id, text], project.path)
     return { issueId: id, added: true }
   }
 
@@ -226,7 +247,7 @@ export class BeadsAdapter {
     const project = await this.check(projectValue)
     await this.show(project, id)
     await this.show(project, blockerId)
-    await this.commands.run(['-C', project.path, 'link', id, blockerId, '--type', 'blocks'])
+    await this.commands.run(['-C', project.path, 'link', id, blockerId, '--type', 'blocks'], project.path)
     return { issueId: id, blockerId, type: 'blocks' }
   }
 
@@ -234,7 +255,7 @@ export class BeadsAdapter {
     const project = await this.check(projectValue)
     await this.show(project, id)
     if (!LABEL.test(label)) throw new AdapterError('unsupported', 'Unsupported Beads label format')
-    await this.commands.run(['-C', project.path, 'label', 'add', id, label])
+    await this.commands.run(['-C', project.path, 'label', 'add', id, label], project.path)
     return { issueId: id, label }
   }
 }

@@ -25,7 +25,7 @@ test('disposable Beads integration smoke (opt in with TEST6_BEADS_PROJECT and TE
     await adapter.label(project, issueId, label)
     labelAdded = true
     await adapter.status(project, issueId, before.status, 'in_progress')
-    const created = JSON.parse((await commands.run(['-C', project.path, 'create', '--title', 'TEST-6 temporary dependency smoke', '--type', 'task', '--json'])).stdout) as { id: string }
+    const created = JSON.parse((await commands.run(['-C', project.path, 'create', '--title', 'TEST-6 temporary dependency smoke', '--type', 'task', '--json'], project.path)).stdout) as { id: string }
     blockerId = created.id
     await adapter.dependency(project, issueId, blockerId)
     dependencyAdded = true
@@ -33,10 +33,10 @@ test('disposable Beads integration smoke (opt in with TEST6_BEADS_PROJECT and TE
     assert.ok(linked.dependencies.some((dependency) => Boolean(dependency && typeof dependency === 'object' && (dependency as { id?: string }).id === blockerId)))
   } finally {
     if (blockerId) {
-      if (dependencyAdded) await commands.run(['-C', project.path, 'dep', 'remove', issueId, blockerId])
-      await commands.run(['-C', project.path, 'delete', blockerId, '--force'])
+      if (dependencyAdded) await commands.run(['-C', project.path, 'dep', 'remove', issueId, blockerId], project.path)
+      await commands.run(['-C', project.path, 'delete', blockerId, '--force'], project.path)
     }
-    if (labelAdded) await commands.run(['-C', project.path, 'label', 'remove', issueId, label])
+    if (labelAdded) await commands.run(['-C', project.path, 'label', 'remove', issueId, label], project.path)
     const current = await adapter.get(project, issueId)
     if (current.status !== before.status) await adapter.status(project, issueId, current.status, before.status)
   }

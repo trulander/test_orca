@@ -10,6 +10,7 @@ The editable declarative JSON DAG pipeline is configured at `.orca/factory.pipel
 
 ## System contracts
 - Beads is canonical for issue ID, status, comments and dependencies; no parallel Factory task store.
+- Beads CLI calls run with the selected project as both the explicit `-C` target and child process working directory. Worker failures distinguish executable, permission, timeout, command exit and malformed/ambiguous project responses without returning raw CLI output.
 - Orca native Orchestration is enabled by default and required. Product support floor: Orca `>=1.4.310`; exact-floor manifest, host and CLI contracts remain implementation/release verification gates.
 - Orca Orchestration mutation requires terminal identity. Plugin worker launches a dedicated Lead using `orca agent launch --surface terminal`; the Lead's terminal context mutates Runs/Tasks/Dispatch. Unknown delivery is surfaced and never auto-resent.
 - Factory plugin storage contains bounded orchestration/review metadata only, under Orca's 5 MiB/1024-key limit: detailed local history for 30 days or 100 runs (whichever comes first), compact aggregates thereafter, 14-day outcome signals and explicit JSON export.

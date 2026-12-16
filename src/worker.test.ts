@@ -1,15 +1,17 @@
 import { assert, test } from 'orca/testing'
-import { AdapterError, BeadsAdapter, type CommandBoundary } from './beads'
+import { AdapterError, BeadsAdapter, BdBoundary, type CommandBoundary } from './beads'
 
 const issue = { id: 'ORCATST-joj', title: 'Probe', status: 'open', issue_type: 'task', labels: ['ready'], revision: 'r1', dependencies: [] }
 
 class FakeBd implements CommandBoundary {
   calls: string[][] = []
+  cwdCalls: Array<string | undefined> = []
   fail: Error | null = null
   record: unknown = issue
   listRecord: unknown = issue
-  async run(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  async run(args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
     this.calls.push(args)
+    this.cwdCalls.push(cwd)
     if (this.fail) throw this.fail
     const command = args[2]
     if (command === 'context') return { stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp', beads_dir: '/tmp/.beads', is_redirected: false }), stderr: '' }
@@ -29,6 +31,34 @@ test('resolves explicit project identity and returns canonical task mappings', a
   assert.equal((await adapter.list(project))[0].id, 'ORCATST-joj')
   assert.equal((await adapter.comments(project, 'ORCATST-joj'))[0].text, 'hello')
   assert.ok(bd.calls.every((args) => args[0] === '-C' && args[1] === '/tmp'))
+  assert.ok(bd.cwdCalls.every((cwd) => cwd === '/tmp'))
+})
+
+test('reports bounded actionable process errors without exposing CLI output', async () => {
+  const invoke = (code: string | number) => new BdBoundary((_file, _args, _options, callback) => {
+    const error = Object.assign(new Error('private diagnostic payload'), { code })
+    callback(error, 'private stdout payload', 'private stderr payload')
+  })
+  for (const [code, expectedCode, phrase] of [
+    ['ENOENT', 'unavailable', 'not available to the Orca worker'],
+    ['EACCES', 'permission', 'cannot execute Beads CLI'],
+    [1, 'unavailable', 'exited with code 1'],
+  ] as const) {
+    await assert.rejects(invoke(code).run(['-C', '/tmp', 'context', '--json']), (error: unknown) => {
+      assert.ok(error instanceof AdapterError)
+      assert.equal(error.code, expectedCode)
+      assert.ok(error.message.includes(phrase))
+      assert.ok(!error.message.includes('private'))
+      return true
+    })
+  }
+})
+
+test('resolves redirected Beads identity when selected root and database match', async () => {
+  const bd = new FakeBd()
+  bd.run = async () => ({ stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp', beads_dir: '/tmp/.beads', is_redirected: true }), stderr: '' })
+  const adapter = new BeadsAdapter(bd, 'test-host', async (path) => path)
+  assert.equal((await adapter.resolve('/tmp')).projectId, 'project-1')
 })
 
 test('rejects malformed Beads records instead of normalizing them to empty values', async () => {
@@ -85,6 +115,15 @@ test('rejects Beads redirects to a different repository or database directory', 
   bd.run = async (args) => args[2] === 'context'
     ? { stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp', beads_dir: '/other/.beads' }), stderr: '' }
     : { stdout: JSON.stringify([issue]), stderr: '' }
+  await assert.rejects(adapter.resolve('/tmp'), (error: unknown) => error instanceof AdapterError && error.code === 'ambiguous')
+})
+
+test('rejects malformed context JSON and incomplete project identity', async () => {
+  const bd = new FakeBd()
+  const adapter = new BeadsAdapter(bd, 'test-host', async (path) => path)
+  bd.run = async () => ({ stdout: '{"project_id":', stderr: '' })
+  await assert.rejects(adapter.resolve('/tmp'), (error: unknown) => error instanceof AdapterError && error.message === 'Beads returned malformed JSON')
+  bd.run = async () => ({ stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp' }), stderr: '' })
   await assert.rejects(adapter.resolve('/tmp'), (error: unknown) => error instanceof AdapterError && error.code === 'ambiguous')
 })
 
