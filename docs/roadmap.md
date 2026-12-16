@@ -8,6 +8,8 @@ Materialize the owner-approved `AGENTS.md`, Constitution, PRD, architecture and 
 ## Milestone 2 — native plugin and Beads adapter
 Implement the Orca manifest v2 plugin skeleton and typed worker/panel boundary with least-privilege grants. Connect Beads identity, status, comments, dependencies and mappings while preserving the existing board and issue identities. Add explicit unavailable, ambiguous and conflict behavior. The foundation and adapter are implemented in TEST-6; manifest, worker transport, panel renderer and live development plugin load were verified against Orca runtime 1.4.310, with fake contract tests and disposable Beads operation smoke passing. The Orca CLI reports 1.4.309 while its connected runtime reports 1.4.310; this CLI/runtime packaging mismatch is recorded in `docs/test6-verification.md`. Raise the floor through an ADR if a required contract is absent.
 
+TEST-8 follow-up: Beads CLI child processes use the selected project as both `-C` and `cwd`. This fixed installed Orca worker context resolution, where the inherited worker directory caused `bd context --json` to exit 1. Regression and live evidence are in `docs/test8-verification.md`.
+
 ## Milestone 3 — pipeline schema and editor, before orchestration
 Implement the versioned declarative JSON schema, complete default full-parity DAG, built-in typed stages, bounded conditions, editor/form, validation, diff/preview/simulation, revision pinning and invariant enforcement. Arbitrary executable stages are prohibited.
 
