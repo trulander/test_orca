@@ -1,6 +1,6 @@
 # Orca Factory foundation
 
-This is the native Orca plugin and Beads adapter milestone. Beads remains the source of task identity and state; the plugin stores no task records.
+This is the native Orca Factory plugin with a Beads adapter and declarative pipeline editor. Beads remains the source of task identity and state; the plugin stores no task records.
 
 ## Development
 
@@ -10,4 +10,4 @@ This is the native Orca plugin and Beads adapter milestone. Beads remains the so
 - Only `storage:own` is declared. No Beads information is cached in Orca storage.
 - Run `orca plugin validate .`, `orca plugin test .`, and `orca plugin check .` with Orca 1.4.310.
 
-See [architecture](docs/architecture.md) and [TEST-6 verification](docs/test6-verification.md) for supported mappings, failure behavior, and evidence.
+See [architecture](docs/architecture.md), [pipeline authoring](docs/pipeline-authoring.md), [TEST-6 verification](docs/test6-verification.md), and [TEST-7 verification](docs/test7-verification.md) for supported mappings, pipeline schema, failure behavior, and evidence.

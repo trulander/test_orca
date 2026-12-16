@@ -1,5 +1,6 @@
-import { assert, test } from 'orca/testing'
+import { assert, mountWorker, test } from 'orca/testing'
 import { AdapterError, BeadsAdapter, BdBoundary, type CommandBoundary } from './beads'
+import * as worker from './worker'
 
 const issue = { id: 'ORCATST-joj', title: 'Probe', status: 'open', issue_type: 'task', labels: ['ready'], revision: 'r1', dependencies: [] }
 
@@ -172,4 +173,21 @@ test('fails closed rather than returning a truncated board at the CLI result lim
     ? { stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp', beads_dir: '/tmp/.beads' }), stderr: '' }
     : { stdout: JSON.stringify(Array.from({ length: 500 }, (_, n) => ({ ...issue, id: `ORCATST-${n.toString(36)}` }))), stderr: '' }
   await assert.rejects(adapter.list(project), (error: unknown) => error instanceof AdapterError && error.code === 'ambiguous')
+})
+
+test('pipeline worker loads default, saves a revision, and rejects bypass attempts', async () => {
+  const instance = await mountWorker(worker)
+  const loaded = await instance.request('factory.pipeline.load', { version: 1 })
+  assert.equal(loaded.ok, true)
+  if (!loaded.ok) return
+  assert.equal(loaded.value.source, 'default')
+  const candidate = JSON.parse(JSON.stringify(loaded.value.pipeline))
+  candidate.nodes[0].enabled = false
+  const saved = await instance.request('factory.pipeline.save', { version: 1, pipeline: candidate })
+  assert.equal(saved.ok, true)
+  const bypass = await instance.request('factory.pipeline.save', { version: 1, pipeline: { ...candidate, invariants: [] } })
+  assert.equal(bypass.ok, false)
+  assert.equal((await instance.request('factory.pipeline.load', { version: 1 })).ok, true)
+  assert.ok(instance.host.calls.length > 0)
+  assert.ok(instance.host.calls.every(call => call.method.startsWith('storage.')))
 })

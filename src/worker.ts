@@ -1,6 +1,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { AdapterError, BeadsAdapter, BdBoundary } from './beads'
 import type { FailureCode, ProjectIdentity, Reply } from './model'
+import { loadPipeline, savePipeline } from './pipeline-store'
 
 type WorkerInputs = {
   'factory.project.resolve': { version: 1; path: string }
@@ -11,6 +12,8 @@ type WorkerInputs = {
   'factory.issue.comment': { version: 1; project: ProjectIdentity; issueId: string; text: string }
   'factory.issue.dependency': { version: 1; project: ProjectIdentity; issueId: string; blockerId: string }
   'factory.issue.label': { version: 1; project: ProjectIdentity; issueId: string; label: string }
+  'factory.pipeline.load': { version: 1 }
+  'factory.pipeline.save': { version: 1; pipeline: unknown }
 }
 type WorkerPanelApi = { handle<K extends keyof WorkerInputs>(name: K, handler: (input: WorkerInputs[K]) => unknown): unknown }
 
@@ -28,6 +31,7 @@ const validIssue = (input: unknown): input is { version: 1; project: ProjectIden
 
 export default function activate(orca: OrcaWorkerApi): void {
   const panels = orca.panels as unknown as WorkerPanelApi
+  const pipelineStorage = orca.storage
   panels.handle('factory.project.resolve', async (input) => {
     if (!validVersion(input) || typeof (input as { path?: unknown }).path !== 'string') return { version: 1, ok: false, error: { code: 'invalid', message: 'Protocol version 1 and an absolute project path are required' } }
     return reply(() => adapter.resolve((input as { path: string }).path))
@@ -43,4 +47,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   panels.handle('factory.issue.comment', async (input) => validIssue(input) && typeof (input as { text?: unknown }).text === 'string' ? reply(() => adapter.comment(input.project, input.issueId, (input as { text: string }).text)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned comment request' } })
   panels.handle('factory.issue.dependency', async (input) => validIssue(input) && typeof (input as { blockerId?: unknown }).blockerId === 'string' ? reply(() => adapter.dependency(input.project, input.issueId, (input as { blockerId: string }).blockerId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned dependency request' } })
   panels.handle('factory.issue.label', async (input) => validIssue(input) && typeof (input as { label?: unknown }).label === 'string' ? reply(() => adapter.label(input.project, input.issueId, (input as { label: string }).label)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned label request' } })
+  panels.handle('factory.pipeline.load', async (input) => {
+    if (!validVersion(input) || Object.keys(input as object).length !== 1) return { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed pipeline load request' } }
+    try { return { version: 1, ok: true, value: await loadPipeline(pipelineStorage) } }
+    catch (error) { return { version: 1, ok: false, error: { code: 'unavailable', message: error instanceof Error ? error.message : 'Pipeline storage failed' } } }
+  })
+  panels.handle('factory.pipeline.save', async (input) => {
+    if (!validVersion(input) || !('pipeline' in input) || Object.keys(input as object).length !== 2) return { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed pipeline save request' } }
+    try { return { version: 1, ok: true, value: await savePipeline(pipelineStorage, input.pipeline) } }
+    catch (error) {
+      const message = error instanceof Error ? error.message : 'Pipeline storage failed'
+      return { version: 1, ok: false, error: { code: message.startsWith('pipeline storage: $') ? 'invalid' : 'unavailable', message } }
+    }
+  })
 }
