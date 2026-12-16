@@ -24,5 +24,8 @@ Show readiness, delivery, settlement and outcome as distinct states. Fail closed
 ## Later / not v1
 Visual drag/drop DAG editor; custom executable stage API or third-party stage packages; marketplace; advanced loops/parallel fan-out; remote shared policy service; advanced analytics. Out of scope: upstream Orca/Beads changes, arbitrary shell/JS in JSON, second task DB, unsafe existing-session prompt send, unconditional auto-merge and cross-host `.beads` copying.
 
+### Global dashboard editor route
+The global Factory panel exposes a Pipeline control (`factory.pipeline`) in every dashboard state. Its versioned worker API uses installation-local `storage:own`, independent of focused or selected projects. Users can edit/paste validated JSON, inspect deterministic preview/diff and revision, save with revision conflict protection, and explicitly export through Orca `files.saveAs`; all stages are labeled modeled-only and editing does not execute or mutate external systems.
+
 ## Success and release evidence
 The acceptance criteria in TEST-3 READY comment `01M9YSG241R273EMG4JT80Q74X` are normative, especially its full parity inventory and test scenarios. Release requires unit/contract tests, Orca minimum-version validation/smoke, disposable Beads integration, and approved test-repo/runtime end-to-end agent and PR flows. Migration, retention, export, recovery and failure evidence is required. See `docs/architecture.md`, `docs/roadmap.md` and ADRs for boundaries and sequencing.

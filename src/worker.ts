@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import { AdapterError, BeadsAdapter, BdBoundary } from './beads'
 import type { FailureCode, Issue, OrcaProjectRef, Reply } from './model'
 import { ownStorageBoundary, WorkspaceIdentityService } from './workspace'
+import { pipelineAction, pipelineStorage, type PipelineStorageApi } from './pipeline-worker'
 
 type WorkerInputs = {
   'factory.dashboard': { version: 1 }
@@ -18,7 +19,7 @@ type WorkerInputs = {
 type WorkerPanelApi = { handle<K extends keyof WorkerInputs>(name: K, handler: (input: WorkerInputs[K]) => unknown): unknown }
 type NativeApi = {
   host: { has(name: string): boolean; call(name: string, params?: unknown): Promise<unknown> }
-  storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> }
+  storage: PipelineStorageApi
 }
 
 const adapter = new BeadsAdapter(new BdBoundary())
@@ -42,6 +43,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     adapter,
     hostname(),
   )
+  for (const operation of ['load', 'validate', 'preview', 'diff', 'save', 'import', 'revision', 'revisions']) {
+    const name = `factory.pipeline.${operation}`
+    panels.handle(name as never, async (input: unknown) => {
+      try { return { version: 1, ok: true, value: await pipelineAction(pipelineStorage(native.storage), name, input) } }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const code = message.startsWith('Revision conflict:') ? 'conflict' : message.includes('storage') ? 'unavailable' : 'invalid'
+        return { version: 1, ok: false, error: { code, message } }
+      }
+    })
+  }
   const resolve = async (ref: OrcaProjectRef) => {
     const registered = await identity.resolveRegistered(ref)
     return registered.beads

@@ -1,6 +1,7 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import type { Dashboard, Reply } from './model'
 import * as panel from './panel'
+import { DEFAULT_PIPELINE, pipelineRevision } from './pipeline'
 
 const emptyDashboard = { version: 1 as const, ok: true as const, value: { state: 'no_focus' as const, projects: [], message: 'No Orca workspace is focused.' } }
 
@@ -10,6 +11,35 @@ test('renders one global dashboard and explicit no-focus state', async () => {
   await view.press({ text: 'Refresh dashboard' })
   assert.ok(view.find({ text: 'Orca Factory' }))
   assert.ok(view.find({ text: /No Orca workspace is focused/ }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('global Pipeline control opens the installation editor even with no selected project', async () => {
+  let loadCalls = 0
+  let saveCalls = 0
+  const candidate = JSON.parse(JSON.stringify(DEFAULT_PIPELINE)) as typeof DEFAULT_PIPELINE
+  candidate.nodes[0].enabled = false
+  const savedRevision = pipelineRevision(candidate)
+  const host = mockHost({ requests: {
+    'factory.dashboard': () => emptyDashboard,
+    'factory.pipeline.load': () => { loadCalls++; return { version: 1, ok: true, value: { pipeline: DEFAULT_PIPELINE, revision: pipelineRevision(DEFAULT_PIPELINE), source: 'default' } } },
+    'factory.pipeline.save': () => { saveCalls++; return { version: 1, ok: true, value: { pipeline: candidate, revision: savedRevision, source: 'stored' } } },
+  } })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Pipeline' })
+  await view.settled()
+  assert.equal(loadCalls, 1)
+  assert.ok(view.find({ text: /Active revision: sha256-/ }))
+  assert.ok(view.find({ text: 'Validate and save revision' }))
+  assert.ok(view.find({ text: 'Import pasted JSON snapshot' }))
+  assert.ok(view.find({ text: /executable work: 0/ }))
+  assert.ok(view.find({ text: 'Back to Factory dashboard' }))
+  await view.type({ label: 'Pipeline JSON · paste to import or edit' }, JSON.stringify(candidate), { replace: true })
+  await view.press({ text: 'Validate and save revision' })
+  assert.equal(saveCalls, 1)
+  assert.ok(view.find({ text: new RegExp(`Active revision: ${savedRevision}`) }))
+  assert.ok(view.find({ text: new RegExp(`Saved revision ${savedRevision}`) }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

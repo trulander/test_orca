@@ -3,6 +3,7 @@ import { canonicalJson, pipelineDiff, pipelineRevision, previewPipeline, validat
 
 export type PipelineEditorActions = {
   save(candidate: unknown): Promise<{ pipeline: Pipeline; revision: string }>
+  import(candidate: unknown): Promise<{ pipeline: Pipeline; revision: string }>
   exportSnapshot(json: string): Promise<'saved' | 'cancelled'>
 }
 
@@ -39,6 +40,18 @@ export function PipelineEditor({ activePipeline, activeRevision, actions }: Pipe
       set(message, `Saved revision ${saved.revision}. ${pipelineDiff(activePipeline, saved.pipeline).length} diff item(s).`)
     } catch (error) {
       set(message, `Save failed; active revision remains ${activeRevision}: ${error instanceof Error ? error.message : String(error)}`)
+    } finally { set(busy, false) }
+  }
+
+  async function importSnapshot(): Promise<void> {
+    if (!pipeline) return
+    set(busy, true)
+    set(message, 'Validating and importing pasted snapshot…')
+    try {
+      const imported = await actions.import(pipeline)
+      set(message, `Imported revision ${imported.revision}.`)
+    } catch (error) {
+      set(message, `Import failed; active revision remains ${activeRevision}: ${error instanceof Error ? error.message : String(error)}`)
     } finally { set(busy, false) }
   }
 
@@ -84,6 +97,7 @@ export function PipelineEditor({ activePipeline, activeRevision, actions }: Pipe
       <Text>Canonical configuration: {canonicalJson(pipeline).length} characters.</Text>
     </Stack>}
     <Button disabled={!valid || read(busy)} onPress={save}>Validate and save revision</Button>
+    <Button disabled={!valid || read(busy)} onPress={importSnapshot}>Import pasted JSON snapshot</Button>
     <Button onPress={exportActive}>Export active JSON snapshot</Button>
     <Text>{read(message)}</Text>
   </Stack>
