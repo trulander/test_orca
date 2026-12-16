@@ -9,7 +9,7 @@
 ## Local checks
 
 - `orca-ide plugin validate . --json`: passed; manifest v2 valid, minimum `>=1.4.310`, only `storage:own` declared.
-- `orca-ide plugin test . --json`: passed, 10 tests. Fakes cover identity changes, redirects, malformed IDs, host mismatch, missing `bd`, unsupported status, status preconditions, comments, dependencies, labels, unknown outcomes, visible UI failures and truncated board refusal.
+- `orca-ide plugin test . --json`: passed, 12 tests. Fakes cover identity changes, redirects, malformed required fields, invalid label/dependency shapes, host mismatch, missing `bd`, unsupported status, status preconditions, comments, dependencies, labels, unknown outcomes, visible UI failures and truncated board refusal.
 - `npm_config_cache=/tmp/test6-npm-cache npm exec --yes --package=typescript -- tsc -p . --noEmit`: passed. TypeScript was used from a temporary npm cache; no package dependency was added to the repository.
 - `orca-ide plugin check . --json`: passed; panel rendered for both scenarios with no warnings.
 - No production build step is needed: Orca 1.4.310 transpiles the TypeScript/components panel at load, as documented by its worker-panel scaffold.
@@ -22,7 +22,9 @@ The opt-in adapter integration test ran as:
 TEST6_BEADS_PROJECT=/tmp/test-orca-beads-test6 TEST6_BEADS_ISSUE=ORCATST-joj orca-ide plugin test . --json
 ```
 
-All 10 tests passed, including the actual adapter against Beads 1.3.2. It resolved the disposable project's UUID and path; listed/read the canonical issue; read comments; appended a smoke comment; conditionally changed status and restored it; added and verified a dependency; and added then removed a smoke label. The temporary dependency issue was deleted and the dependency removed. The probe remains `open`; Beads retains its `started_at` timestamp from the temporary `in_progress` transition. The probe contains five smoke comments (one initial CLI check and four integration-run comments); the opt-in test now avoids appending another identical comment on reruns. No shared repository `.beads` database was used.
+The original 10-test suite passed, including the actual adapter against Beads 1.3.2. The current 12-test suite also passed with the opt-in integration test enabled. It resolved the disposable project's UUID and path; listed/read the canonical issue; read comments; appended a smoke comment; conditionally changed status and restored it; added and verified a dependency; and added then removed a smoke label. The temporary dependency issue was deleted and the dependency removed. The probe remains `open`; Beads retains its `started_at` timestamp from the temporary `in_progress` transition. The probe contains five smoke comments (one initial CLI check and four integration-run comments); the opt-in test now avoids appending another identical comment on reruns. No shared repository `.beads` database was used.
+
+Reviewer 2's malformed-record finding was addressed with explicit mapping validation and a regression test. Beads 1.3 omits empty relation fields and list revisions, so list summaries are validated then hydrated from `bd show --json`; detail records require a revision. Present labels and dependency arrays are fully shape-checked, and required IDs/title/status/type are validated before a record is returned.
 
 ## Installed runtime load
 

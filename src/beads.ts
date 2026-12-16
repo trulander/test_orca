@@ -1,7 +1,7 @@
 import { execFile as nodeExecFile } from 'node:child_process'
 import { hostname } from 'node:os'
 import { realpath } from 'node:fs/promises'
-import type { FailureCode, Issue, ProjectIdentity } from './model'
+import type { FailureCode, Issue, IssueDependency, ProjectIdentity } from './model'
 
 const ID = /^[A-Z][A-Z0-9]*-[a-z0-9]+$/
 const LABEL = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/
@@ -57,23 +57,80 @@ function records<T>(value: unknown): T[] {
   return value as T[]
 }
 
-function normalizeIssue(value: unknown): Issue {
-  const issue = object(value)
-  if (typeof issue.id !== 'string' || !ID.test(issue.id)) throw new AdapterError('unavailable', 'Beads issue has no canonical ID')
-  return {
-    id: issue.id,
-    title: typeof issue.title === 'string' ? issue.title : '',
-    status: typeof issue.status === 'string' ? issue.status : '',
-    type: typeof issue.issue_type === 'string' ? issue.issue_type : '',
-    labels: Array.isArray(issue.labels) && issue.labels.every((label) => typeof label === 'string') ? issue.labels : [],
-    revision: typeof issue.revision === 'string' ? issue.revision : '',
-    dependencies: Array.isArray(issue.dependencies) ? issue.dependencies : [],
+function requiredString(record: Record<string, unknown>, key: string, context: string): string {
+  const value = record[key]
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new AdapterError('unavailable', `Beads ${context} is missing a valid ${key} field`)
   }
+  return value
+}
+
+function normalizeDependency(value: unknown, issueId: string): IssueDependency {
+  const dependency = object(value)
+  const id = requiredString(dependency, 'id', `dependency for ${issueId}`)
+  if (!ID.test(id)) throw new AdapterError('unavailable', `Beads dependency for ${issueId} has a non-canonical issue ID`)
+  return {
+    id,
+    title: requiredString(dependency, 'title', `dependency ${id}`),
+    status: requiredString(dependency, 'status', `dependency ${id}`),
+    type: requiredString(dependency, 'issue_type', `dependency ${id}`),
+    dependencyType: requiredString(dependency, 'dependency_type', `dependency ${id}`),
+  }
+}
+
+type ValidIssueRecord = { id: string; title: string; status: string; type: string; labels: string[]; revision?: string; dependencies: IssueDependency[] }
+
+function validateIssueRecord(value: unknown): ValidIssueRecord {
+  const issue = object(value)
+  const id = requiredString(issue, 'id', 'issue')
+  if (!ID.test(id)) throw new AdapterError('unavailable', 'Beads issue has a non-canonical ID')
+  const rawLabels = issue.labels
+  // Beads 1.3 omits labels/dependencies when the corresponding relation set is empty.
+  // If present, both fields must match their documented JSON shape exactly.
+  if (rawLabels !== undefined && (!Array.isArray(rawLabels) || !rawLabels.every((label) => typeof label === 'string' && label.trim().length > 0 && label.length <= 256 && !/[\u0000-\u001f\u007f]/u.test(label)))) {
+    throw new AdapterError('unavailable', `Beads issue ${id} has malformed labels`)
+  }
+  const rawDependencies = issue.dependencies
+  if (rawDependencies !== undefined && !Array.isArray(rawDependencies)) {
+    throw new AdapterError('unavailable', `Beads issue ${id} has malformed dependencies`)
+  }
+  const revision = issue.revision
+  if (revision !== undefined && (typeof revision !== 'string' || !revision.trim())) {
+    throw new AdapterError('unavailable', `Beads issue ${id} has a malformed revision`)
+  }
+  return {
+    id,
+    title: requiredString(issue, 'title', `issue ${id}`),
+    status: requiredString(issue, 'status', `issue ${id}`),
+    type: requiredString(issue, 'issue_type', `issue ${id}`),
+    labels: rawLabels === undefined ? [] : rawLabels,
+    ...(typeof revision === 'string' ? { revision } : {}),
+    dependencies: rawDependencies === undefined ? [] : rawDependencies.map((dependency) => normalizeDependency(dependency, id)),
+  }
+}
+
+function normalizeIssue(value: unknown): Issue {
+  const validated = validateIssueRecord(value)
+  if (!validated.revision) throw new AdapterError('unavailable', `Beads issue ${validated.id} is missing a valid revision field`)
+  return { ...validated, revision: validated.revision }
 }
 
 function issueEnvelope(value: unknown): Issue {
   // bd show --json is a one-element array in the supported 1.3 contract.
   return normalizeIssue(records(value)[0])
+}
+
+async function mapBounded<T, U>(values: T[], concurrency: number, map: (value: T) => Promise<U>): Promise<U[]> {
+  const results = new Array<U>(values.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, async () => {
+    while (true) {
+      const index = next++
+      if (index >= values.length) return
+      results[index] = await map(values[index])
+    }
+  }))
+  return results
 }
 
 export class BeadsAdapter {
@@ -124,7 +181,10 @@ export class BeadsAdapter {
     const project = await this.check(projectValue)
     const values = records(parseJson((await this.commands.run(['-C', project.path, 'list', '--all', '--flat', '--json', '--limit', '500'])).stdout))
     if (values.length >= 500) throw new AdapterError('ambiguous', 'Beads returned the 500 issue limit; narrow the project or paginate before treating this as a complete board')
-    return values.map(normalizeIssue)
+    const rows = values.map((value) => validateIssueRecord(value))
+    // bd list omits revision and empty relation fields; show is the authoritative detail record.
+    // Hydrate each row so relation arrays are validated rather than inferred from list omissions.
+    return mapBounded(rows, 8, (row) => this.show(project, row.id))
   }
 
   async get(projectValue: unknown, id: string): Promise<Issue> { return this.show(await this.check(projectValue), id) }

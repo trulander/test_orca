@@ -6,13 +6,15 @@ const issue = { id: 'ORCATST-joj', title: 'Probe', status: 'open', issue_type: '
 class FakeBd implements CommandBoundary {
   calls: string[][] = []
   fail: Error | null = null
+  record: unknown = issue
+  listRecord: unknown = issue
   async run(args: string[]): Promise<{ stdout: string; stderr: string }> {
     this.calls.push(args)
     if (this.fail) throw this.fail
     const command = args[2]
     if (command === 'context') return { stdout: JSON.stringify({ project_id: 'project-1', repo_root: '/tmp', beads_dir: '/tmp/.beads', is_redirected: false }), stderr: '' }
-    if (command === 'list') return { stdout: JSON.stringify([issue]), stderr: '' }
-    if (command === 'show') return { stdout: JSON.stringify([{ ...issue, id: args[3] }]), stderr: '' }
+    if (command === 'list') return { stdout: JSON.stringify([this.listRecord]), stderr: '' }
+    if (command === 'show') return { stdout: JSON.stringify([{ ...this.record as object, id: args[3] }]), stderr: '' }
     if (command === 'comments') return { stdout: JSON.stringify([{ id: 'comment-1', author: 'tester', text: 'hello', created_at: '2026-01-01T00:00:00Z' }]), stderr: '' }
     return { stdout: '{}', stderr: '' }
   }
@@ -27,6 +29,41 @@ test('resolves explicit project identity and returns canonical task mappings', a
   assert.equal((await adapter.list(project))[0].id, 'ORCATST-joj')
   assert.equal((await adapter.comments(project, 'ORCATST-joj'))[0].text, 'hello')
   assert.ok(bd.calls.every((args) => args[0] === '-C' && args[1] === '/tmp'))
+})
+
+test('rejects malformed Beads records instead of normalizing them to empty values', async () => {
+  const bd = new FakeBd()
+  const adapter = new BeadsAdapter(bd, 'test-host', async (path) => path)
+  const project = await adapter.resolve('/tmp')
+  const malformed: unknown[] = [
+    { ...issue, title: undefined },
+    { ...issue, status: 17 },
+    { ...issue, issue_type: '' },
+    { ...issue, labels: 'ready' },
+    { ...issue, labels: ['ready', null] },
+    { ...issue, dependencies: {} },
+    { ...issue, dependencies: [{ id: 'ORCATST-blk' }] },
+  ]
+  for (const record of malformed) {
+    bd.listRecord = record
+    await assert.rejects(adapter.list(project), (error: unknown) => error instanceof AdapterError && error.code === 'unavailable')
+  }
+})
+
+test('maps populated labels and dependency records only after validating their fields', async () => {
+  const bd = new FakeBd()
+  bd.listRecord = { ...issue, labels: undefined, dependencies: undefined, revision: undefined }
+  bd.record = {
+    ...issue,
+    labels: ['ready'],
+    dependencies: [{ id: 'ORCATST-blk', title: 'Blocker', status: 'open', issue_type: 'task', dependency_type: 'blocks' }],
+  }
+  const adapter = new BeadsAdapter(bd, 'test-host', async (path) => path)
+  const project = await adapter.resolve('/tmp')
+  const result = (await adapter.list(project))[0]
+  assert.deepEqual(result.labels, ['ready'])
+  assert.equal(result.revision, 'r1')
+  assert.deepEqual(result.dependencies, [{ id: 'ORCATST-blk', title: 'Blocker', status: 'open', type: 'task', dependencyType: 'blocks' }])
 })
 
 test('refuses a workspace whose project identity changed', async () => {
