@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 2,
+  "id": "factory",
+  "name": "Orca Factory",
+  "version": "0.1.0",
+  "description": "Native Orca panel and Beads task adapter.",
+  "engines": {
+    "orca": ">=1.4.310"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "factory",
+        "title": "Orca Factory",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
