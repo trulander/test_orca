@@ -1,46 +1,62 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { hostname } from 'node:os'
 import { AdapterError, BeadsAdapter, BdBoundary } from './beads'
-import type { FailureCode, ProjectIdentity, Reply } from './model'
+import type { FailureCode, Issue, OrcaProjectRef, Reply } from './model'
+import { WorkspaceIdentityService } from './workspace'
 
 type WorkerInputs = {
-  'factory.project.resolve': { version: 1; path: string }
-  'factory.issues.list': { version: 1; project: ProjectIdentity }
-  'factory.issue.get': { version: 1; project: ProjectIdentity; issueId: string }
-  'factory.issue.comments': { version: 1; project: ProjectIdentity; issueId: string }
-  'factory.issue.status': { version: 1; project: ProjectIdentity; issueId: string; expectedStatus: string; status: string }
-  'factory.issue.comment': { version: 1; project: ProjectIdentity; issueId: string; text: string }
-  'factory.issue.dependency': { version: 1; project: ProjectIdentity; issueId: string; blockerId: string }
-  'factory.issue.label': { version: 1; project: ProjectIdentity; issueId: string; label: string }
+  'factory.dashboard': { version: 1 }
+  'factory.project.connect': { version: 1 }
+  'factory.issues.list': { version: 1; project: OrcaProjectRef }
+  'factory.issue.get': { version: 1; project: OrcaProjectRef; issueId: string }
+  'factory.issue.comments': { version: 1; project: OrcaProjectRef; issueId: string }
+  'factory.issue.status': { version: 1; project: OrcaProjectRef; issueId: string; expectedStatus: string; status: string }
+  'factory.issue.comment': { version: 1; project: OrcaProjectRef; issueId: string; text: string }
+  'factory.issue.dependency': { version: 1; project: OrcaProjectRef; issueId: string; blockerId: string }
+  'factory.issue.label': { version: 1; project: OrcaProjectRef; issueId: string; label: string }
 }
 type WorkerPanelApi = { handle<K extends keyof WorkerInputs>(name: K, handler: (input: WorkerInputs[K]) => unknown): unknown }
+type NativeApi = {
+  host: { has(name: string): boolean; call(name: string, params?: unknown): Promise<unknown> }
+  storage: { get(key: string): Promise<{ value: unknown }>; set(key: string, value: unknown): Promise<unknown> }
+}
 
 const adapter = new BeadsAdapter(new BdBoundary())
 const failure = (error: unknown): { code: FailureCode; message: string } => error instanceof AdapterError
   ? { code: error.code, message: error.message }
-  : { code: 'unavailable', message: error instanceof Error ? error.message : 'Unexpected Beads adapter failure' }
+  : { code: 'unavailable', message: error instanceof Error ? error.message : 'Unexpected Factory worker failure' }
 const reply = async <T>(action: () => Promise<T>): Promise<Reply<T>> => {
   try { return { version: 1, ok: true, value: await action() } }
   catch (error) { return { version: 1, ok: false, error: failure(error) } }
 }
 const validVersion = (input: unknown): input is { version: 1 } => Boolean(input && typeof input === 'object' && (input as { version?: unknown }).version === 1)
-const validProject = (input: unknown): input is { version: 1; project: ProjectIdentity } => validVersion(input) && 'project' in input
-const validIssue = (input: unknown): input is { version: 1; project: ProjectIdentity; issueId: string } => validProject(input) && 'issueId' in input && typeof input.issueId === 'string'
+const validProject = (input: unknown): input is { version: 1; project: OrcaProjectRef } => validVersion(input) && 'project' in input
+const validIssue = (input: unknown): input is { version: 1; project: OrcaProjectRef; issueId: string } => validProject(input) && 'issueId' in input && typeof input.issueId === 'string'
 
 export default function activate(orca: OrcaWorkerApi): void {
   const panels = orca.panels as unknown as WorkerPanelApi
-  panels.handle('factory.project.resolve', async (input) => {
-    if (!validVersion(input) || typeof (input as { path?: unknown }).path !== 'string') return { version: 1, ok: false, error: { code: 'invalid', message: 'Protocol version 1 and an absolute project path are required' } }
-    return reply(() => adapter.resolve((input as { path: string }).path))
-  })
-  panels.handle('factory.issues.list', async (input) => validProject(input) ? reply(() => adapter.list(input.project)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned project request' } })
-  panels.handle('factory.issue.get', async (input) => validIssue(input) ? reply(() => adapter.get(input.project, input.issueId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned issue request' } })
-  panels.handle('factory.issue.comments', async (input) => validIssue(input) ? reply(() => adapter.comments(input.project, input.issueId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned comments request' } })
+  const native = orca as unknown as NativeApi
+  const identity = new WorkspaceIdentityService(
+    native.host,
+    { get: async (key) => (await native.storage.get(key)).value, set: (key, value) => native.storage.set(key, value) },
+    adapter,
+    hostname(),
+  )
+  const resolve = async (ref: OrcaProjectRef) => {
+    const registered = await identity.resolveRegistered(ref)
+    return registered.beads
+  }
+  panels.handle('factory.dashboard', async (input) => validVersion(input) ? reply(() => identity.dashboard()) : { version: 1, ok: false, error: { code: 'invalid', message: 'Protocol version 1 is required' } })
+  panels.handle('factory.project.connect', async (input) => validVersion(input) ? reply(() => identity.registerFocused()) : { version: 1, ok: false, error: { code: 'invalid', message: 'Protocol version 1 is required' } })
+  panels.handle('factory.issues.list', async (input) => validProject(input) ? reply(async () => adapter.list(await resolve(input.project))) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed registered-project request' } })
+  panels.handle('factory.issue.get', async (input) => validIssue(input) ? reply(async () => adapter.get(await resolve(input.project), input.issueId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed issue request' } })
+  panels.handle('factory.issue.comments', async (input) => validIssue(input) ? reply(async () => adapter.comments(await resolve(input.project), input.issueId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed comments request' } })
   panels.handle('factory.issue.status', async (input) => {
-    if (!validIssue(input) || typeof (input as { expectedStatus?: unknown }).expectedStatus !== 'string' || typeof (input as { status?: unknown }).status !== 'string') return { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned status request' } }
+    if (!validIssue(input) || typeof (input as { expectedStatus?: unknown }).expectedStatus !== 'string' || typeof (input as { status?: unknown }).status !== 'string') return { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed status request' } }
     const value = input as typeof input & { expectedStatus: string; status: string }
-    return reply(() => adapter.status(value.project, value.issueId, value.expectedStatus, value.status))
+    return reply(async () => adapter.status(await resolve(value.project), value.issueId, value.expectedStatus, value.status))
   })
-  panels.handle('factory.issue.comment', async (input) => validIssue(input) && typeof (input as { text?: unknown }).text === 'string' ? reply(() => adapter.comment(input.project, input.issueId, (input as { text: string }).text)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned comment request' } })
-  panels.handle('factory.issue.dependency', async (input) => validIssue(input) && typeof (input as { blockerId?: unknown }).blockerId === 'string' ? reply(() => adapter.dependency(input.project, input.issueId, (input as { blockerId: string }).blockerId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned dependency request' } })
-  panels.handle('factory.issue.label', async (input) => validIssue(input) && typeof (input as { label?: unknown }).label === 'string' ? reply(() => adapter.label(input.project, input.issueId, (input as { label: string }).label)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed versioned label request' } })
+  panels.handle('factory.issue.comment', async (input) => validIssue(input) && typeof (input as { text?: unknown }).text === 'string' ? reply(async () => adapter.comment(await resolve(input.project), input.issueId, (input as { text: string }).text)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed comment request' } })
+  panels.handle('factory.issue.dependency', async (input) => validIssue(input) && typeof (input as { blockerId?: unknown }).blockerId === 'string' ? reply(async () => adapter.dependency(await resolve(input.project), input.issueId, (input as { blockerId: string }).blockerId)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed dependency request' } })
+  panels.handle('factory.issue.label', async (input) => validIssue(input) && typeof (input as { label?: unknown }).label === 'string' ? reply(async () => adapter.label(await resolve(input.project), input.issueId, (input as { label: string }).label)) : { version: 1, ok: false, error: { code: 'invalid', message: 'Malformed label request' } })
 }
