@@ -6,7 +6,7 @@ This sequence follows TEST-3 READY comment `01M9YSG241R273EMG4JT80Q74X`. Each mi
 Materialize the owner-approved `AGENTS.md`, Constitution, PRD, architecture and ADR-001..004. The approved pipeline path is `.orca/factory.pipeline.json`.
 
 ## Milestone 2 — native plugin and Beads adapter
-Implement the Orca manifest v2 plugin skeleton and typed worker/panel boundary with least-privilege grants. Connect Beads identity, status, comments, dependencies and mappings while preserving the existing board and issue identities. Add explicit unavailable, ambiguous and conflict behavior. Verify manifest and exercised contracts at Orca 1.4.310 before release; raise the floor through an ADR if required.
+Implement the Orca manifest v2 plugin skeleton and typed worker/panel boundary with least-privilege grants. Connect Beads identity, status, comments, dependencies and mappings while preserving the existing board and issue identities. Add explicit unavailable, ambiguous and conflict behavior. The foundation and adapter are implemented in TEST-6; manifest, worker transport and panel renderer validated on Orca 1.4.310, with fake contract tests passing. Disposable Beads operation smoke and installed runtime load remain required evidence before release readiness; raise the floor through an ADR if a required contract is absent.
 
 ## Milestone 3 — pipeline schema and editor, before orchestration
 Implement the versioned declarative JSON schema, complete default full-parity DAG, built-in typed stages, bounded conditions, editor/form, validation, diff/preview/simulation, revision pinning and invariant enforcement. Arbitrary executable stages are prohibited.
