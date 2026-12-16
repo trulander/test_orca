@@ -75,6 +75,23 @@ test('rejects duplicate and stale registry identities before reads', async () =>
   await assert.rejects(identity.resolveRegistered(registration), (error: unknown) => error instanceof AdapterError && error.code === 'conflict')
 })
 
+test('does not resolve Beads for a previously selected registration without a valid registered focus', async () => {
+  const host = new FakeHost()
+  const { storage } = service(host)
+  storage.value = { version: 1, projects: [registration] }
+  let beadsResolutions = 0
+  const identity = service(host, storage, { resolve: async () => { beadsResolutions++; return beadsIdentity } }).identity
+
+  host.focus = null
+  await assert.rejects(identity.resolveRegistered(registration), (error: unknown) => error instanceof AdapterError && error.code === 'not_found')
+  assert.equal(beadsResolutions, 0)
+
+  host.focus = { ...focus, workspaceId: 'workspace-other' }
+  host.rows = [localRow, { ...localRow, id: 'workspace-other', name: 'unregistered', projectId: 'other-project', path: '/other' }]
+  await assert.rejects(identity.resolveRegistered(registration), (error: unknown) => error instanceof AdapterError && error.code === 'not_found')
+  assert.equal(beadsResolutions, 0)
+})
+
 test('surfaces missing and denied workspace capability explicitly', async () => {
   const host = new FakeHost()
   const { identity } = service(host)

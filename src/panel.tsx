@@ -1,4 +1,5 @@
 import { atom, Button, Heading, on, plugin, read, set, Stack, Text } from 'orca'
+import type { PanelContext } from 'orca'
 import type { Dashboard, FactoryProject, Issue, OrcaProjectRef, Reply } from './model'
 
 const dashboard = atom<Dashboard>({ state: 'unavailable', projects: [], message: 'Checking focused Orca workspace…' })
@@ -11,11 +12,18 @@ const refOf = (project: FactoryProject): OrcaProjectRef => ({ projectId: project
 const sameRef = (a: OrcaProjectRef | null, b: OrcaProjectRef): boolean => Boolean(a && a.projectId === b.projectId && a.hostId === b.hostId)
 
 async function refreshDashboard(): Promise<void> {
+  const requestGeneration = ++generation
+  set(selected, null)
+  set(issues, [])
+  set(message, '')
+  set(busy, true)
   try {
     const result: Reply<Dashboard> = await plugin.request('factory.dashboard', { version: 1 })
+    if (requestGeneration !== generation) return
     if (!result.ok) {
-      set(issues, [])
       set(dashboard, { state: result.error.code === 'permission' ? 'permission' : result.error.code === 'unsupported' ? 'unsupported' : 'unavailable', projects: [], message: `${result.error.code}: ${result.error.message}` })
+      set(message, result.error.message)
+      set(busy, false)
       return
     }
     set(dashboard, result.value)
@@ -27,12 +35,13 @@ async function refreshDashboard(): Promise<void> {
         return
       }
     }
-    const current = read(selected)
-    if (current && result.value.projects.some((project) => sameRef(current, project))) await loadIssues(current)
-    else { set(issues, []); set(message, result.value.message) }
+    set(message, result.value.message)
+    set(busy, false)
   } catch (error) {
-    set(issues, [])
+    if (requestGeneration !== generation) return
     set(dashboard, { state: 'unavailable', projects: [], message: `unavailable: ${String(error)}` })
+    set(message, `unavailable: ${String(error)}`)
+    set(busy, false)
   }
 }
 
@@ -52,6 +61,7 @@ async function loadIssues(project: OrcaProjectRef): Promise<void> {
 }
 
 async function choose(project: FactoryProject): Promise<void> {
+  if (read(dashboard).state !== 'ready') return
   const ref = refOf(project)
   set(selected, ref)
   set(issues, [])
@@ -59,6 +69,9 @@ async function choose(project: FactoryProject): Promise<void> {
 }
 
 async function connectFocused(): Promise<void> {
+  ++generation
+  set(selected, null)
+  set(issues, [])
   set(busy, true)
   set(message, 'Validating focused Orca project and Beads identity…')
   try {
@@ -71,6 +84,7 @@ async function connectFocused(): Promise<void> {
 }
 
 async function changeStatus(issue: Issue): Promise<void> {
+  if (read(dashboard).state !== 'ready') return
   const project = read(selected)
   if (!project) return
   set(busy, true)
@@ -83,19 +97,21 @@ async function changeStatus(issue: Issue): Promise<void> {
   finally { set(busy, false) }
 }
 
-on('workspace.changed', () => { void refreshDashboard() })
+export function setup(ctx: PanelContext): void {
+  ctx.subscriptions.push(on('workspace.changed', () => { void refreshDashboard() }))
+}
 
 export default function Panel() {
   const currentDashboard = read(dashboard)
   const current = read(selected)
-  const currentProject = current && currentDashboard.projects.find((project) => sameRef(current, project))
+  const currentProject = currentDashboard.state === 'ready' && current && currentDashboard.projects.find((project) => sameRef(current, project))
   return <Stack gap="md">
     <Heading>Orca Factory</Heading>
     <Text>One Factory dashboard for registered projects. Beads remains the source of truth for issues.</Text>
     <Button disabled={read(busy)} onPress={() => { void refreshDashboard() }}>Refresh dashboard</Button>
     <Heading>Factory projects</Heading>
     {currentDashboard.projects.length === 0 && <Text>No Factory projects are registered on this Orca installation.</Text>}
-    <Stack gap="xs">{currentDashboard.projects.map((project) => <Button key={`${project.projectId}:${project.hostId}`} disabled={read(busy)} onPress={() => choose(project)}>{sameRef(current, project) ? 'Selected · ' : ''}{project.projectId} · {project.hostId}</Button>)}</Stack>
+    <Stack gap="xs">{currentDashboard.projects.map((project) => <Button key={`${project.projectId}:${project.hostId}`} disabled={read(busy) || currentDashboard.state !== 'ready'} onPress={() => choose(project)}>{sameRef(current, project) ? 'Selected · ' : ''}{project.projectId} · {project.hostId}</Button>)}</Stack>
     <Text>{currentDashboard.message}</Text>
     {(currentDashboard.state === 'unregistered' || (currentDashboard.state === 'stale' && currentDashboard.focused?.hostId === 'local')) && <Button disabled={read(busy)} onPress={connectFocused}>Connect focused local project</Button>}
     {currentDashboard.state === 'no_focus' && <Text>Focus an Orca workspace to follow it or connect a local project.</Text>}

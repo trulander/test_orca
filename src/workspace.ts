@@ -115,12 +115,29 @@ export class WorkspaceIdentityService {
     const projects = decodeRegistry(await this.storage.get(REGISTRY_KEY))
     const registered = projects.filter((p) => p.projectId === ref.projectId && p.hostId === ref.hostId)
     if (registered.length !== 1) throw new AdapterError(registered.length ? 'ambiguous' : 'not_found', 'Selected Orca project is not uniquely registered')
-    const { rows } = await this.focusRows()
+    const { focus, rows } = await this.focusRows()
+    if (!focus) throw new AdapterError('not_found', 'No Orca workspace is focused; Beads access is paused')
+    if (!focus.workspaceId) throw new AdapterError('conflict', 'Focused Orca workspace has no stable identity; Beads access is paused')
+    const focusedRows = rows.filter((row) => row.id === focus.workspaceId)
+    if (focusedRows.length !== 1) throw new AdapterError(focusedRows.length ? 'ambiguous' : 'conflict', 'Focused Orca workspace is missing or ambiguous; Beads access is paused')
+    const focused = focusedRows[0]
+    if (!focused.projectId || !focused.hostId || !focused.path) throw new AdapterError('conflict', 'Focused Orca workspace identity is incomplete; Beads access is paused')
+    if (focused.hostId !== 'local') throw new AdapterError('unsupported', 'Remote Orca workspaces cannot use local Beads')
+    const focusedRegistration = projects.filter((p) => p.projectId === focused.projectId && p.hostId === focused.hostId)
+    if (focusedRegistration.length > 1) throw new AdapterError('ambiguous', 'Focused Orca project has duplicate Factory registrations')
+    if (!focusedRegistration.length) throw new AdapterError('not_found', 'Focused Orca project is not Factory-enabled; Beads access is paused')
+    if (focusedRegistration[0].workspacePath !== focused.path) throw new AdapterError('conflict', 'Focused Orca project path changed since registration; Beads access is paused')
+    const focusedBeads = await this.beads.resolve(focused.path)
+    if (focusedBeads.hostId !== this.localHostId || focusedBeads.projectId !== focusedRegistration[0].beads.projectId || focusedBeads.fingerprint !== focusedRegistration[0].beads.fingerprint) throw new AdapterError('conflict', 'Focused Beads project identity is stale or belongs to another host; Beads access is paused')
     const matches = rows.filter((row) => row.projectId === ref.projectId && row.hostId === ref.hostId && row.path === registered[0].workspacePath)
     if (matches.length !== 1) throw new AdapterError(matches.length ? 'ambiguous' : 'conflict', 'Registered Orca project is stale or ambiguous in the current workspace list')
     if (matches[0].hostId !== 'local') throw new AdapterError('unsupported', 'Remote Orca workspaces cannot use local Beads')
-    const beads = await this.beads.resolve(matches[0].path)
+    const beads = sameProject(focusedRegistration[0], registered[0]) ? focusedBeads : await this.beads.resolve(matches[0].path)
     if (beads.hostId !== this.localHostId || beads.projectId !== registered[0].beads.projectId || beads.fingerprint !== registered[0].beads.fingerprint) throw new AdapterError('conflict', 'Registered Beads project identity is stale or belongs to another host')
     return registered[0]
   }
+}
+
+function sameProject(a: FactoryProject, b: FactoryProject): boolean {
+  return a.projectId === b.projectId && a.hostId === b.hostId && a.workspacePath === b.workspacePath
 }

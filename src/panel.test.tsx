@@ -1,4 +1,5 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
+import type { Dashboard, Reply } from './model'
 import * as panel from './panel'
 
 const emptyDashboard = { version: 1 as const, ok: true as const, value: { state: 'no_focus' as const, projects: [], message: 'No Orca workspace is focused.' } }
@@ -33,5 +34,66 @@ test('shows explicit capability and remote host failures without a manual path c
   await view.press({ text: 'Refresh dashboard' })
   assert.ok(view.find({ text: /Remote project access is unavailable/ }))
   assert.equal(view.find({ text: /project directory/ }), null)
+  await view.unmount()
+})
+
+test('clears loaded issues on focus loss and sends no further issue-list request', async () => {
+  const project = { projectId: 'orca-project-1', hostId: 'local', workspacePath: '/repo', beads: { path: '/repo', projectId: 'beads-1', hostId: 'worker', fingerprint: 'fingerprint' }, registeredAt: 'now' }
+  let dashboard: Reply<Dashboard> = { version: 1, ok: true, value: { state: 'ready', focused: { projectId: project.projectId, hostId: 'local', name: 'repo' }, projects: [project], message: 'repo ready' } }
+  let issueListCalls = 0
+  const host = mockHost({ requests: {
+    'factory.dashboard': () => dashboard,
+    'factory.issues.list': () => {
+      issueListCalls++
+      return { version: 1, ok: true, value: [{ id: 'ORCATST-abc', title: 'A task', status: 'open', type: 'task', labels: [], revision: '1', dependencies: [] }] }
+    },
+  } })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Refresh dashboard' })
+  assert.equal(issueListCalls, 1)
+  assert.ok(view.find({ text: /ORCATST-abc/ }))
+
+  dashboard = { version: 1, ok: true, value: { state: 'no_focus', projects: [project], message: 'No Orca workspace is focused.' } }
+  await view.emit('workspace.changed', { context: null })
+  await view.settled()
+  assert.equal(issueListCalls, 1)
+  assert.equal(view.find({ text: /ORCATST-abc/ }), null)
+  assert.equal(view.find({ text: /Start \(Beads status\)/ }), null)
+  assert.equal(view.find({ text: /Selected · orca-project-1/ }), null)
+  for (const state of ['stale', 'ambiguous', 'permission', 'unavailable', 'unsupported', 'unsupported_remote'] as const) {
+    dashboard = { version: 1, ok: true, value: { state, focused: { projectId: project.projectId, hostId: state === 'unsupported_remote' ? 'ssh:host' : 'local', name: 'repo' }, projects: [project], message: `${state} focus` } }
+    await view.emit('workspace.changed', { context: { workspaceId: 'workspace-1', branch: 'main', displayName: 'repo', terminals: [] } })
+    await view.settled()
+    assert.equal(issueListCalls, 1)
+    assert.equal(view.find({ text: /ORCATST-abc/ }), null)
+    assert.equal(view.find({ text: /Start \(Beads status\)/ }), null)
+    assert.equal(view.find({ text: /Selected · orca-project-1/ }), null)
+  }
+  await view.unmount()
+})
+
+test('clears loaded issues when focus moves to an unregistered project', async () => {
+  const project = { projectId: 'orca-project-1', hostId: 'local', workspacePath: '/repo', beads: { path: '/repo', projectId: 'beads-1', hostId: 'worker', fingerprint: 'fingerprint' }, registeredAt: 'now' }
+  let dashboard: Reply<Dashboard> = { version: 1, ok: true, value: { state: 'ready', focused: { projectId: project.projectId, hostId: 'local', name: 'repo' }, projects: [project], message: 'repo ready' } }
+  let issueListCalls = 0
+  const host = mockHost({ requests: {
+    'factory.dashboard': () => dashboard,
+    'factory.issues.list': () => {
+      issueListCalls++
+      return { version: 1, ok: true, value: [{ id: 'ORCATST-abc', title: 'A task', status: 'open', type: 'task', labels: [], revision: '1', dependencies: [] }] }
+    },
+  } })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Refresh dashboard' })
+  assert.equal(issueListCalls, 1)
+  assert.ok(view.find({ text: /ORCATST-abc/ }))
+
+  dashboard = { version: 1, ok: true, value: { state: 'unregistered', focused: { projectId: 'other-project', hostId: 'local', name: 'other' }, projects: [project], message: 'Focused project is not registered.' } }
+  await view.emit('workspace.changed', { context: { workspaceId: 'other-workspace', branch: 'main', displayName: 'other', terminals: [] } })
+  await view.settled()
+  assert.equal(issueListCalls, 1)
+  assert.equal(view.find({ text: /ORCATST-abc/ }), null)
+  assert.equal(view.find({ text: /Start \(Beads status\)/ }), null)
+  assert.equal(view.find({ text: /Selected · orca-project-1/ }), null)
   await view.unmount()
 })
