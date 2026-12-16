@@ -3,16 +3,16 @@
 This sequence follows TEST-3 READY comment `01M9YSG241R273EMG4JT80Q74X`. Each milestone depends on the contracts established by the prior one; update the relevant living documents when implementation evidence changes a contract.
 
 ## Milestone 1 — Greenfield baseline (before product code)
-Materialize the owner-approved `AGENTS.md`, Constitution, PRD, architecture and ADR-001..004. The approved pipeline path is `.orca/factory.pipeline.json`.
+Materialize the owner-approved `AGENTS.md`, Constitution, PRD, architecture and ADR-001..004. The `.orca/factory.pipeline.json` convention is retained only as an export/import artifact filename; canonical pipeline state is per-installation `storage:own`.
 
 ## Milestone 2 — native plugin and Beads adapter
 Implement the Orca manifest v2 plugin skeleton and typed worker/panel boundary with least-privilege grants. Connect Beads identity, status, comments, dependencies and mappings while preserving the existing board and issue identities. Add explicit unavailable, ambiguous and conflict behavior. The foundation and adapter are implemented in TEST-6; manifest, worker transport, panel renderer and live development plugin load were verified against Orca runtime 1.4.310, with fake contract tests and disposable Beads operation smoke passing. The Orca CLI reports 1.4.309 while its connected runtime reports 1.4.310; this CLI/runtime packaging mismatch is recorded in `docs/test6-verification.md`. Raise the floor through an ADR if a required contract is absent.
 
 ## Milestone 3 — pipeline schema and editor, before orchestration
-Implement the versioned declarative JSON schema, complete default full-parity DAG, built-in typed stages, bounded conditions, editor/form, validation, diff/preview/simulation, revision pinning and invariant enforcement. Arbitrary executable stages are prohibited.
+Implement the versioned declarative JSON schema, complete default full-parity DAG, built-in typed stages, bounded conditions, editor/form, validation, diff/preview/simulation, revision pinning and invariant enforcement. Canonical configuration is per-installation in `storage:own`. Users edit and validate in the panel, can paste JSON for validated import, and can explicitly export a snapshot through user-triggered `files.saveAs`. `.orca/factory.pipeline.json` is an artifact filename only and is never automatically read or written as project configuration. Installations do not synchronize or check in pipeline state; sharing or recovery on another installation requires manual transfer and import. No direct Node filesystem access or undocumented project-file API is allowed. Arbitrary executable stages are prohibited.
 
 ## Milestone 4 — bounded persistence and migration
-Implement versioned `storage:own` records, the 5 MiB/1024-key limit, 256 KiB record ceiling and 4 MiB working budget. Add backup-first migration, 30-day/100-run detailed retention (whichever comes first), compact aggregates, 14-day outcome signals, explicit JSON export and quota/corruption recovery.
+Implement versioned `storage:own` records and Factory-enforced protective limits of 5 MiB/1024 keys, 256 KiB per record and 4 MiB active budget; Orca does not guarantee those quotas. Add recoverable migration, last-good/default preservation, 30-day/100-run detailed retention (whichever comes first), compact aggregates, 14-day outcome signals, explicit `files.saveAs` JSON export, validated paste import and visible storage/cancellation/failure handling. Orca storage is per-key and does not promise transactions or multi-key atomicity; recovery must not claim such guarantees.
 
 ## Milestone 5 — core orchestration, roles and isolated workspaces
 Implement Lead coordination, roles/presets, direct/plan/explore tracks, READY planning gate, native isolated workspaces, terminal identity, receipts, idempotency, recovery and Beads updates. Verify launch, delivery, host identity and ambiguous-outcome handling before downstream automation.
