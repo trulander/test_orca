@@ -1,57 +1,115 @@
-import { atom, Button, Heading, Input, plugin, read, set, Stack, Text } from 'orca'
-import type { Issue, ProjectIdentity, Reply } from './model'
+import { atom, Button, Heading, on, plugin, read, set, Stack, Text } from 'orca'
+import type { Dashboard, FactoryProject, Issue, OrcaProjectRef, Reply } from './model'
 
-const path = atom('project-path', '', { persist: 'plugin' })
-const project = atom<ProjectIdentity | null>(null)
+const dashboard = atom<Dashboard>({ state: 'unavailable', projects: [], message: 'Checking focused Orca workspace…' })
+const selected = atom<OrcaProjectRef | null>(null)
 const issues = atom<Issue[]>([])
-const message = atom('Choose the Beads project directory on this Orca host.')
 const busy = atom(false)
+const message = atom('')
+let generation = 0
+const refOf = (project: FactoryProject): OrcaProjectRef => ({ projectId: project.projectId, hostId: project.hostId })
+const sameRef = (a: OrcaProjectRef | null, b: OrcaProjectRef): boolean => Boolean(a && a.projectId === b.projectId && a.hostId === b.hostId)
 
-async function resolveProject(): Promise<void> {
-  set(busy, true)
-  set(message, 'Resolving Beads project…')
+async function refreshDashboard(): Promise<void> {
   try {
-    const result = await plugin.request('factory.project.resolve', { version: 1, path: read(path).trim() })
-    if (!result.ok) { set(project, null); set(issues, []); set(message, `${result.error.code}: ${result.error.message}`); return }
-    set(project, result.value)
-    await refresh(result.value)
-  } catch (error) { set(project, null); set(issues, []); set(message, `unavailable: ${String(error)}`) }
-  finally { set(busy, false) }
+    const result: Reply<Dashboard> = await plugin.request('factory.dashboard', { version: 1 })
+    if (!result.ok) {
+      set(issues, [])
+      set(dashboard, { state: result.error.code === 'permission' ? 'permission' : result.error.code === 'unsupported' ? 'unsupported' : 'unavailable', projects: [], message: `${result.error.code}: ${result.error.message}` })
+      return
+    }
+    set(dashboard, result.value)
+    if (result.value.state === 'ready' && result.value.focused) {
+      const focused = result.value.projects.find((project) => project.projectId === result.value.focused?.projectId && project.hostId === result.value.focused.hostId)
+      if (focused) {
+        set(selected, refOf(focused))
+        await loadIssues(refOf(focused))
+        return
+      }
+    }
+    const current = read(selected)
+    if (current && result.value.projects.some((project) => sameRef(current, project))) await loadIssues(current)
+    else { set(issues, []); set(message, result.value.message) }
+  } catch (error) {
+    set(issues, [])
+    set(dashboard, { state: 'unavailable', projects: [], message: `unavailable: ${String(error)}` })
+  }
 }
 
-async function refresh(identity = read(project)): Promise<void> {
-  if (!identity) { set(issues, []); return }
-  const result = await plugin.request('factory.issues.list', { version: 1, project: identity })
-  if (!result.ok) { set(issues, []); set(message, `${result.error.code}: ${result.error.message}`); return }
-  set(issues, result.value)
-  set(message, `${result.value.length} issues · ${identity.projectId} · ${identity.hostId}`)
-}
-
-async function changeStatus(issue: Issue): Promise<void> {
-  const next = issue.status === 'open' ? 'in_progress' : 'open'
-  const identity = read(project)
-  if (!identity) return
+async function loadIssues(project: OrcaProjectRef): Promise<void> {
+  const requestGeneration = ++generation
   set(busy, true)
   try {
-    const result: Reply<Issue> = await plugin.request('factory.issue.status', { version: 1, project: identity, issueId: issue.id, expectedStatus: issue.status, status: next })
+    const result = await plugin.request('factory.issues.list', { version: 1, project })
+    if (requestGeneration !== generation || !sameRef(read(selected), project)) return
+    if (!result.ok) { set(issues, []); set(message, `${result.error.code}: ${result.error.message}`); set(busy, false); return }
+    set(issues, result.value)
+    set(message, `${result.value.length} issues · ${project.projectId}`)
+    set(busy, false)
+  } catch (error) {
+    if (requestGeneration === generation) { set(issues, []); set(message, `unavailable: ${String(error)}`); set(busy, false) }
+  }
+}
+
+async function choose(project: FactoryProject): Promise<void> {
+  const ref = refOf(project)
+  set(selected, ref)
+  set(issues, [])
+  await loadIssues(ref)
+}
+
+async function connectFocused(): Promise<void> {
+  set(busy, true)
+  set(message, 'Validating focused Orca project and Beads identity…')
+  try {
+    const result = await plugin.request('factory.project.connect', { version: 1 })
     if (!result.ok) { set(message, `${result.error.code}: ${result.error.message}`); return }
-    await refresh(identity)
+    set(selected, refOf(result.value))
+    await refreshDashboard()
   } catch (error) { set(message, `unavailable: ${String(error)}`) }
   finally { set(busy, false) }
 }
 
+async function changeStatus(issue: Issue): Promise<void> {
+  const project = read(selected)
+  if (!project) return
+  set(busy, true)
+  try {
+    const next = issue.status === 'open' ? 'in_progress' : 'open'
+    const result: Reply<Issue> = await plugin.request('factory.issue.status', { version: 1, project, issueId: issue.id, expectedStatus: issue.status, status: next })
+    if (!result.ok) { set(message, `${result.error.code}: ${result.error.message}`); return }
+    await loadIssues(project)
+  } catch (error) { set(message, `unavailable: ${String(error)}`) }
+  finally { set(busy, false) }
+}
+
+on('workspace.changed', () => { void refreshDashboard() })
+
 export default function Panel() {
-  const identity = read(project)
+  const currentDashboard = read(dashboard)
+  const current = read(selected)
+  const currentProject = current && currentDashboard.projects.find((project) => sameRef(current, project))
   return <Stack gap="md">
-    <Heading>Orca Factory · Beads</Heading>
-    <Text>Beads remains the task source of truth. Select its project directory on this host.</Text>
-    <Input label="Beads project directory" value={read(path)} onChange={(value) => set(path, value)} placeholder="/absolute/path/to/project" />
-    <Button disabled={read(busy)} onPress={resolveProject}>{read(busy) ? 'Working…' : 'Connect and refresh'}</Button>
-    <Text>{read(message)}</Text>
-    {identity && <Stack gap="sm">{read(issues).map((issue) => <Stack key={issue.id} gap="xs">
-      <Heading>{issue.id} · {issue.title}</Heading>
-      <Text>{issue.status} · {issue.type} · labels: {issue.labels.join(', ') || 'none'}</Text>
-      <Button disabled={read(busy)} onPress={() => changeStatus(issue)}>{issue.status === 'open' ? 'Start' : 'Reopen'}</Button>
-    </Stack>)}</Stack>}
+    <Heading>Orca Factory</Heading>
+    <Text>One Factory dashboard for registered projects. Beads remains the source of truth for issues.</Text>
+    <Button disabled={read(busy)} onPress={() => { void refreshDashboard() }}>Refresh dashboard</Button>
+    <Heading>Factory projects</Heading>
+    {currentDashboard.projects.length === 0 && <Text>No Factory projects are registered on this Orca installation.</Text>}
+    <Stack gap="xs">{currentDashboard.projects.map((project) => <Button key={`${project.projectId}:${project.hostId}`} disabled={read(busy)} onPress={() => choose(project)}>{sameRef(current, project) ? 'Selected · ' : ''}{project.projectId} · {project.hostId}</Button>)}</Stack>
+    <Text>{currentDashboard.message}</Text>
+    {(currentDashboard.state === 'unregistered' || (currentDashboard.state === 'stale' && currentDashboard.focused?.hostId === 'local')) && <Button disabled={read(busy)} onPress={connectFocused}>Connect focused local project</Button>}
+    {currentDashboard.state === 'no_focus' && <Text>Focus an Orca workspace to follow it or connect a local project.</Text>}
+    {currentDashboard.state === 'unsupported_remote' && <Text>Remote project access is unavailable. Local Beads will not be run against a remote path.</Text>}
+    {(currentDashboard.state === 'permission' || currentDashboard.state === 'unavailable') && <Text>Workspace access could not be verified. Grant workspace:read permission or retry after Orca recovers.</Text>}
+    {currentDashboard.state === 'unsupported' && <Text>This Orca runtime does not provide the required workspace identity APIs. Upgrade to Orca 1.4.310 or newer.</Text>}
+    {currentProject && <>
+      <Heading>{currentProject.projectId} · Beads issues</Heading>
+      <Text>{read(message)}</Text>
+      {read(issues).map((issue) => <Stack key={issue.id} gap="xs">
+        <Heading>{issue.id} · {issue.title}</Heading>
+        <Text>{issue.status} · {issue.type} · labels: {issue.labels.join(', ') || 'none'}</Text>
+        <Button disabled={read(busy)} onPress={() => changeStatus(issue)}>{issue.status === 'open' ? 'Start (Beads status)' : 'Reopen (Beads status)'}</Button>
+      </Stack>)}
+    </>}
   </Stack>
 }
