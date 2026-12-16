@@ -7,7 +7,8 @@
 - Connected Orca runtime: `1.4.310` (`orca status --json`, `runtime.appVersion`).
 - Host API contract documented by the [Orca v1.4.310 Host API reference](https://github.com/stablyai/orca/blob/v1.4.310/docs/reference/plugin-host-api.md): Host API `1.10`; `workspace.readContext` since API `1.0` returns `{workspaceId?, branch, displayName, terminals}` or null; `workspace.list` since API `1.3` returns workspace `id`, `projectId?`, `path`, and `hostId?`; both require `workspace:read`. The reference documents `project.list` since API `1.7`; TEST-12 does not call it.
 - `workspace:read` is declared in the candidate `orca-plugin.json` alongside `storage:own`. The ordinary Orca approval flow was not granted for this changed candidate during this implementation turn. No live workspace Host API call, live panel load, or user-consent bypass was attempted. Live consent smoke remains unchecked and must occur after the owner approves the candidate.
-- CLI generated typing is treated as version-skewed. Workspace host calls are isolated behind a narrow typed boundary in `src/worker.ts` and shape/failure behavior is exercised by fake host contract tests in `src/workspace.test.ts`.
+- `orca-ide plugin types . --json` was run against CLI 1.4.309; the generated `orca` host declarations in this checkout include both `workspace.readContext` and `workspace.list`. This does not reproduce the omission recorded in the earlier planning investigation. The worker still isolates calls behind a narrow local type that permits only these two methods, and does not rely on `project.list`.
+- Fake host contract behavior and failure cases are exercised by `src/workspace.test.ts`.
 
 ## Automated checks
 
