@@ -1,17 +1,10 @@
-import { canonicalJson, pipelineDiff, pipelineRevision, previewPipeline, validatePipeline } from './pipeline'
-import type { ConditionField, Pipeline } from './pipeline'
+import { pipelineDiff, pipelineRevision, previewPipeline, validatePipeline } from './pipeline'
 import { getPipelineRevision, loadPipeline, savePipeline, type JsonValue, type PipelineStorage } from './pipeline-store'
-
-export type PipelineRequest =
-  | { version: 1; values?: Partial<Record<ConditionField, string | boolean>> }
-  | { version: 1; candidate: unknown; values?: Partial<Record<ConditionField, string | boolean>> }
-  | { version: 1; expectedRevision: string; candidate: unknown }
-  | { version: 1; revision: string }
 
 export interface PipelineStorageApi { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown>; delete(key: string): Promise<unknown>; keys(): Promise<unknown> }
 export function pipelineStorage(api: PipelineStorageApi): PipelineStorage {
   return {
-    get: async key => { const value = await api.get(key); return value === null ? null : value as JsonValue },
+    get: async key => { const value = await api.get(key); return (value ?? null) as JsonValue },
     set: async (key, value) => { await api.set(key, value) },
     delete: async key => { await api.delete(key) },
     keys: async () => { const keys = await api.keys(); if (!Array.isArray(keys) || keys.some(k => typeof k !== 'string')) throw new Error('pipeline storage: malformed key list'); return keys as string[] },
@@ -70,4 +63,3 @@ export async function pipelineAction(storage: PipelineStorage, name: string, inp
     default: return fail('Unknown pipeline operation')
   }
 }
-export const pipelineJson = (pipeline: Pipeline) => canonicalJson(pipeline)

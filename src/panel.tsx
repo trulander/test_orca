@@ -163,10 +163,10 @@ export default function Panel() {
 }
 
 async function persistPipeline(operation: 'factory.pipeline.save' | 'factory.pipeline.import', candidate: unknown): Promise<{ pipeline: Pipeline; revision: string }> {
-          const current = read(pipelineState)
-          if (!current) throw new Error('Active pipeline is unavailable')
-          const result = await plugin.request(operation, { version: 1, expectedRevision: current.revision, candidate })
-          if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
-          set(pipelineState, { pipeline: result.value.pipeline, revision: result.value.revision })
-          return { pipeline: result.value.pipeline, revision: result.value.revision }
+  const current = read(pipelineState)
+  if (!current) throw new Error('Active pipeline is unavailable')
+  const result = await plugin.request(operation, { version: 1, expectedRevision: current.revision, candidate })
+  if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+  set(pipelineState, { pipeline: result.value.pipeline, revision: result.value.revision })
+  return { pipeline: result.value.pipeline, revision: result.value.revision }
 }

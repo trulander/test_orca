@@ -2,7 +2,7 @@
 
 The pipeline is a versioned declarative JSON DAG stored in Orca plugin-private `storage:own` for one installation. `.orca/factory.pipeline.json` is a suggested import/export artifact name only: the plugin never reads or writes a project file. Installations do not synchronize automatically.
 
-TEST-7 supplies the project-independent `PipelineEditor` component and pipeline domain/store modules. Its mounting integration supplies typed save and export callbacks. TEST-11 owns the global dashboard, worker protocol and route mounting. Until that integration lands, this component is not an integrated dashboard route.
+TEST-7 supplies the project-independent `PipelineEditor` component and pipeline domain/store modules. TEST-13 integrates it into the global dashboard as the `factory.pipeline` route: additive version-1 worker requests over `storage:own` whose typed envelope failure codes distinguish invalid input (`invalid`), missing revisions (`not_found`), stale saves/imports (`conflict`) and storage outages/budget exhaustion (`unavailable`). The mounting integration supplies the typed save and export callbacks.
 
 The editor accepts JSON text, validates it before save, and displays validation errors, deterministic DAG order, condition state, manual gates, a revision hash and a stage-level diff. Every stage is labeled modeled, optional or skipped; executable work is always zero. Preview reads only the bounded inputs passed to the evaluator and never queries project, Beads, providers or GitHub. Export is a user-triggered callback to Orca `files.saveAs`; cancellation and rejection are not success. Import is JSON pasted into the editor and validated before activation.
 

@@ -4,6 +4,7 @@ import { AdapterError, BeadsAdapter, BdBoundary } from './beads'
 import type { FailureCode, Issue, OrcaProjectRef, Reply } from './model'
 import { ownStorageBoundary, WorkspaceIdentityService } from './workspace'
 import { pipelineAction, pipelineStorage, type PipelineStorageApi } from './pipeline-worker'
+import { PipelineStoreError } from './pipeline-store'
 
 type WorkerInputs = {
   'factory.dashboard': { version: 1 }
@@ -49,7 +50,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       try { return { version: 1, ok: true, value: await pipelineAction(pipelineStorage(native.storage), name, input) } }
       catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        const code = message.startsWith('Revision conflict:') ? 'conflict' : message.includes('storage') ? 'unavailable' : 'invalid'
+        const code = error instanceof PipelineStoreError ? error.code
+          : message.startsWith('Revision conflict:') ? 'conflict'
+          : message.startsWith('Malformed') || message.startsWith('Unknown pipeline operation') ? 'invalid'
+          : 'unavailable'
         return { version: 1, ok: false, error: { code, message } }
       }
     })
