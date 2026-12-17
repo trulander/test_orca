@@ -6,6 +6,7 @@ test('renders a modeled-only preview and keeps invalid JSON visible without savi
   let saves = 0
   const actions: PipelineEditorActions = {
     async save(candidate) { saves++; return { pipeline: candidate as typeof DEFAULT_PIPELINE, revision: 'sha256-test' } },
+    async import(candidate) { return { pipeline: candidate as typeof DEFAULT_PIPELINE, revision: 'sha256-test' } },
     async exportSnapshot() { return 'cancelled' },
   }
   const view = await mount(() => <PipelineEditor activePipeline={DEFAULT_PIPELINE} activeRevision={pipelineRevision(DEFAULT_PIPELINE)} actions={actions} />)
@@ -24,6 +25,7 @@ test('saves a valid edited revision and reports the persistence result', async (
   let savedRevision = ''
   const actions: PipelineEditorActions = {
     async save(value) { savedRevision = pipelineRevision(value as typeof DEFAULT_PIPELINE); return { pipeline: value as typeof DEFAULT_PIPELINE, revision: savedRevision } },
+    async import(value) { return { pipeline: value as typeof DEFAULT_PIPELINE, revision: pipelineRevision(value as typeof DEFAULT_PIPELINE) } },
     async exportSnapshot() { return 'saved' },
   }
   const view = await mount(() => <PipelineEditor activePipeline={DEFAULT_PIPELINE} activeRevision={pipelineRevision(DEFAULT_PIPELINE)} actions={actions} />)
@@ -38,6 +40,7 @@ test('saves a valid edited revision and reports the persistence result', async (
 test('simulates a bounded task-track branch and reports failed persistence', async () => {
   const actions: PipelineEditorActions = {
     async save() { throw new Error('storage unavailable') },
+    async import() { throw new Error('storage unavailable') },
     async exportSnapshot() { return 'cancelled' },
   }
   const revision = pipelineRevision(DEFAULT_PIPELINE)
