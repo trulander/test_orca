@@ -1,12 +1,17 @@
-import { atom, Button, Heading, on, plugin, read, set, Stack, Text } from 'orca'
+import { atom, Button, Heading, host, on, plugin, read, set, Stack, Text } from 'orca'
 import type { PanelContext } from 'orca'
 import type { Dashboard, FactoryProject, Issue, OrcaProjectRef, Reply } from './model'
+import { PipelineEditor } from './pipeline-editor'
+import type { Pipeline } from './pipeline'
 
 const dashboard = atom<Dashboard>({ state: 'unavailable', projects: [], message: 'Checking focused Orca workspace…' })
 const selected = atom<OrcaProjectRef | null>(null)
 const issues = atom<Issue[]>([])
 const busy = atom(false)
 const message = atom('')
+const view = atom<'dashboard' | 'pipeline'>('dashboard')
+const pipelineState = atom<{ pipeline: Pipeline; revision: string } | null>(null)
+const pipelineMessage = atom('')
 let generation = 0
 const refOf = (project: FactoryProject): OrcaProjectRef => ({ projectId: project.projectId, hostId: project.hostId })
 const sameRef = (a: OrcaProjectRef | null, b: OrcaProjectRef): boolean => Boolean(a && a.projectId === b.projectId && a.hostId === b.hostId)
@@ -43,6 +48,16 @@ async function refreshDashboard(): Promise<void> {
     set(message, `unavailable: ${String(error)}`)
     set(busy, false)
   }
+}
+
+async function openPipeline(): Promise<void> {
+  set(view, 'pipeline')
+  try {
+    const result = await plugin.request('factory.pipeline.load', { version: 1 })
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+    set(pipelineState, { pipeline: result.value.pipeline, revision: result.value.revision })
+    set(pipelineMessage, result.value.warning ?? '')
+  } catch (error) { set(pipelineMessage, `Pipeline unavailable: ${String(error)}`) }
 }
 
 async function loadIssues(project: OrcaProjectRef): Promise<void> {
@@ -102,11 +117,28 @@ export function setup(ctx: PanelContext): void {
 }
 
 export default function Panel() {
+  if (read(view) === 'pipeline') {
+    const state = read(pipelineState)
+    return <Stack gap="md">
+      <Button onPress={() => set(view, 'dashboard')}>Back to Factory dashboard</Button>
+      {state ? <PipelineEditor activePipeline={state.pipeline} activeRevision={state.revision} actions={{
+        save: async candidate => persistPipeline('factory.pipeline.save', candidate),
+        import: async candidate => persistPipeline('factory.pipeline.import', candidate),
+        exportSnapshot: async json => {
+          if (!host.has('files.saveAs')) throw new Error('Orca does not provide files.saveAs')
+          const result = await host.call('files.saveAs', { suggestedName: '.orca/factory.pipeline.json', mimeType: 'application/json', data: json })
+          return result.status
+        },
+      }} /> : <Text>{read(pipelineMessage) || 'Loading installation pipeline…'}</Text>}
+      {read(pipelineMessage) && state && <Text tone="danger">{read(pipelineMessage)}</Text>}
+    </Stack>
+  }
   const currentDashboard = read(dashboard)
   const current = read(selected)
   const currentProject = currentDashboard.state === 'ready' && current && currentDashboard.projects.find((project) => sameRef(current, project))
   return <Stack gap="md">
     <Heading>Orca Factory</Heading>
+    <Button onPress={() => { void openPipeline() }}>Pipeline</Button>
     <Text>One Factory dashboard for registered projects. Beads remains the source of truth for issues.</Text>
     <Button disabled={read(busy)} onPress={() => { void refreshDashboard() }}>Refresh dashboard</Button>
     <Heading>Factory projects</Heading>
@@ -128,4 +160,13 @@ export default function Panel() {
       </Stack>)}
     </>}
   </Stack>
+}
+
+async function persistPipeline(operation: 'factory.pipeline.save' | 'factory.pipeline.import', candidate: unknown): Promise<{ pipeline: Pipeline; revision: string }> {
+  const current = read(pipelineState)
+  if (!current) throw new Error('Active pipeline is unavailable')
+  const result = await plugin.request(operation, { version: 1, expectedRevision: current.revision, candidate })
+  if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+  set(pipelineState, { pipeline: result.value.pipeline, revision: result.value.revision })
+  return { pipeline: result.value.pipeline, revision: result.value.revision }
 }
